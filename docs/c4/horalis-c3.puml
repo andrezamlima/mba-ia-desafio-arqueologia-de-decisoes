@@ -1,0 +1,65 @@
+@startuml horalis-c3
+' C4 nível 3 (Componentes) do container "Aplicação web" (Laravel), no estado do HEAD.
+' O mesmo código roda também nos containers scheduler e worker; os componentes de lembretes
+' executam nesses processos (indicado na descrição de cada um).
+' Fontes: docs/HLD.md, seção 3.2; ADR-006, ADR-007, ADR-008, ADR-009, ADR-011, ADR-013, ADR-014, ADR-015.
+!include <C4/C4_Component>
+
+LAYOUT_WITH_LEGEND()
+
+title Horalis - C3 Componentes da aplicação Laravel (estado atual)
+
+Person(equipe, "Equipe da clínica", "Usa o painel.")
+System_Ext(app_mobile, "App do paciente", "Cliente da API v1.")
+
+Container_Boundary(app, "Aplicação Laravel (app / scheduler / worker)") {
+    Component(painel, "Painel web", "Controllers web + Blade", "Agenda, agendamentos, pacientes, profissionais, lista de espera, login. routes/web.php")
+    Component(api, "API v1", "Controllers Api/V1 + API Resources", "Login por token, horários livres, agendamentos (marcar, reagendar, cancelar). routes/api.php")
+    Component(auth, "Autenticação", "Guard de sessão web + Laravel Sanctum", "Sessão da equipe; token opaco por dispositivo do paciente.")
+    Component(tenancy, "Tenancy", "Middleware IdentificarTenant, TenantContext, TenantScope, BelongsToTenant", "Define a clínica da requisição e filtra os models por tenant_id.")
+    Component(agenda, "Disponibilidade", "App\\Agenda\\Disponibilidade", "Calcula horários livres a partir de disponibilidades, bloqueios, feriados e agendamentos.")
+    Component(models, "Modelo de domínio", "Eloquent models", "Tenant, User, Paciente, Profissional, Servico, Disponibilidade, Bloqueio, Agendamento, Anexo, ListaEspera.")
+    Component(cripto, "Criptografia de campos", "Cast encrypted + HashCpf (HMAC-SHA256)", "Cifra CPF e notas clínicas; gera cpf_hash para busca.")
+    Component(anexos, "Armazenamento de anexos", "ArmazenamentoAnexos (Flysystem S3)", "Upload por clínica/agendamento e URL pré-assinada de 10 min.")
+    Component(eventos, "Eventos de agendamento", "AgendamentoStatusAlterado + listeners", "Registra mudança de status em log e marca a lista de espera em cancelamentos.")
+    Component(enfileirar, "Enfileirador de lembretes", "Comando lembretes:enfileirar (scheduler)", "Por clínica, no fuso dela, seleciona consultas das próximas 24h e despacha um job por lembrete com trava no cache.")
+    Component(job, "Job de lembrete", "EnviarLembreteAgendamento (worker, fila notificacoes)", "Monta a mensagem, envia pelo canal e grava lembrete_enviado_em.")
+    Component(canais, "Canais de lembrete", "CanalLembrete, FabricaDeCanais, CanalComFallback, WhatsAppCloud, SmsTwilio, LogCanal", "Cadeia WhatsApp (com opt-in) -> SMS; LogCanal em desenvolvimento.")
+    Component(erros, "Relato de erros", "Exception Handler + sentry-laravel", "Envia exceções ao Sentry.")
+}
+
+ContainerDb(db, "Banco de dados", "PostgreSQL 16", "Schema único com tenant_id.")
+ContainerDb(redis, "Redis", "Redis 7.2", "Sessões, cache, filas, travas.")
+ContainerDb(s3, "Armazenamento de anexos", "Amazon S3", "Bucket privado.")
+System_Ext(whatsapp, "WhatsApp Cloud API (Meta)", "Lembretes.")
+System_Ext(twilio, "Twilio", "SMS.")
+System_Ext(sentry, "Sentry", "Erros.")
+
+Rel(equipe, painel, "Usa", "HTTPS")
+Rel(app_mobile, api, "Chama /api/v1", "HTTPS/JSON")
+Rel(painel, auth, "Exige sessão")
+Rel(api, auth, "Exige token Sanctum")
+Rel(auth, redis, "Lê/grava sessão", "Redis")
+Rel(painel, tenancy, "Passa pelo middleware tenant")
+Rel(api, tenancy, "Passa pelo middleware tenant")
+Rel(painel, agenda, "Consulta horários")
+Rel(api, agenda, "Consulta horários livres")
+Rel(painel, anexos, "Envia e abre anexos")
+Rel(painel, models, "Lê e grava")
+Rel(api, models, "Lê e grava")
+Rel(agenda, models, "Lê")
+Rel(tenancy, models, "Aplica escopo tenant_id")
+Rel(models, cripto, "Cifra/decifra campos sensíveis")
+Rel(models, eventos, "Dispara ao mudar status")
+Rel(models, db, "SQL", "pdo_pgsql")
+Rel(anexos, s3, "put / temporaryUrl", "HTTPS (API S3)")
+Rel(enfileirar, models, "Consulta agendamentos por clínica")
+Rel(enfileirar, redis, "Trava e enfileira job", "Redis")
+Rel(job, redis, "Consumido da fila notificacoes", "Redis")
+Rel(job, models, "Carrega agendamento e grava lembrete_enviado_em")
+Rel(job, canais, "Envia mensagem")
+Rel(canais, whatsapp, "Mensagem por template", "HTTPS/JSON")
+Rel(canais, twilio, "SMS", "HTTPS/REST")
+Rel(erros, sentry, "Exceções", "HTTPS")
+
+@enduml
